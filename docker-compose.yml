@@ -1,0 +1,58 @@
+# Full local stack: database + migrations + site.
+#   cp .env.example .env   (and customize the values)
+#   docker compose up --build
+#   docker compose run --rm migrate pnpm admin:create you@example.com "a-long-password" "Name"
+name: pupomap
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pupomap
+      POSTGRES_PASSWORD: pupomap
+      POSTGRES_DB: pupomap
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pupomap -d pupomap"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  migrate:
+    build:
+      context: .
+      target: tools
+    environment:
+      DATABASE_URL: postgres://pupomap:pupomap@db:5432/pupomap
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  app:
+    build:
+      context: .
+      target: runner
+      args:
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3000}
+        NEXT_PUBLIC_OWNER_NAME: ${NEXT_PUBLIC_OWNER_NAME:-}
+        NEXT_PUBLIC_OWNER_ADDRESS: ${NEXT_PUBLIC_OWNER_ADDRESS:-}
+        NEXT_PUBLIC_OWNER_EMAIL: ${NEXT_PUBLIC_OWNER_EMAIL:-}
+        NEXT_PUBLIC_OWNER_VAT: ${NEXT_PUBLIC_OWNER_VAT:-}
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://pupomap:pupomap@db:5432/pupomap
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET in the .env file}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:3000}
+    ports:
+      - "3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+volumes:
+  pgdata:

@@ -1,138 +1,159 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PupoMap Gallipoli 🎆
 
-## Getting Started
+A map of the **New Year's Eve "pupi" of Gallipoli**: the papier-mâché and rag figures built
+in the town's neighborhoods and burned at midnight to say goodbye to the old year. For every
+pupo the site shows its name, description, author, address and photo. It includes a protected
+admin panel and the legal pages (privacy policy, cookie policy, terms, legal notice).
 
-### Prerequisites
+The code and documentation are in English; the user interface is in Italian.
 
-- Node.js 20 or higher
-- A Google Cloud account with OAuth credentials
-- (Optional) PostgreSQL database or use SQLite (default)
+## Stack
 
-### Database Setup
+| What           | Choice                                                       | Why                                                    |
+| -------------- | ------------------------------------------------------------ | ------------------------------------------------------ |
+| Framework      | Next.js 16 (App Router, **Cache Components / PPR**)          | As much prerendering as possible                       |
+| Database       | PostgreSQL + Drizzle ORM                                     | Neon (free plan) on Vercel, Postgres in Docker locally |
+| Authentication | Better Auth (email + password, roles)                        | Ready for end users who will vote                      |
+| Map            | MapLibre GL JS + OpenFreeMap tiles                           | Free, no API key, commercial use allowed               |
+| Images         | Uploaded by admins, resized with `sharp`, stored in Postgres | No external storage; EXIF/GPS stripped                 |
+| Styling        | Tailwind CSS 4, self-hosted fonts (Baloo 2, Nunito)          | Visitors' browsers never contact Google                |
 
-The application supports both PostgreSQL and SQLite databases:
+## How prerendering works
 
-#### Using SQLite (Default)
+- Home page, pupo pages (`/pupi/[slug]`), legal pages and sitemap are **static pages**
+  generated at build time.
+- Data is read with `"use cache"` + `cacheTag("pupi")` and the `max` lifetime.
+- When an admin saves, publishes, hides or deletes a pupo, `updateTag("pupi")` regenerates the
+  pages: visitors see the update immediately, still served as static pages.
+- Pupi added after the build get their page generated on the first visit, then cached.
+- Images (`/img/<id>`) have immutable URLs and are cached by the CDN for a year.
+- Only the admin panel is dynamic (it reads the session).
 
-If no `DATABASE_URL` is configured, the application will automatically use SQLite with the database file stored at `data/pupi.db`. No additional setup required!
+## Local development
 
-#### Using PostgreSQL
-
-1. Set up a PostgreSQL database
-2. Configure the `DATABASE_URL` in your `.env.local`:
-   ```bash
-   DATABASE_URL=postgresql://user:password@localhost:5432/pupomap
-   ```
-
-**Note:** The database schema will be automatically created on first run. **The database starts empty** - no default data is seeded. You can import data via:
-
-- Manual entry through the admin panel
-- Bulk import via JSON file upload (see [Data Import Guide](./DATA_IMPORT.md))
-
-### Setup Google OAuth
-
-Before running the application, you need to set up Google OAuth credentials:
-
-1. Go to [Google Cloud Console](https://console.cloud.google.com/apis/credentials)
-2. Create a new project or select an existing one
-3. Enable the Google+ API for your project
-4. Create OAuth 2.0 credentials (OAuth client ID)
-   - Application type: Web application
-   - Authorized JavaScript origins: `http://localhost:3000`
-   - Authorized redirect URIs: `http://localhost:3000/api/auth/callback/google`
-5. Copy `.env.local.example` to `.env.local`:
-   ```bash
-   cp .env.local.example .env.local
-   ```
-6. Fill in your credentials in `.env.local`:
-   - `GOOGLE_CLIENT_ID`: Your Google OAuth Client ID
-   - `GOOGLE_CLIENT_SECRET`: Your Google OAuth Client Secret
-   - `NEXTAUTH_SECRET`: Generate a random secret using: `openssl rand -base64 32`
-   - `NEXTAUTH_URL`: Keep as `http://localhost:3000` for local development
-   - `ADMIN_PASSWORD`: Set a secure password for admin backoffice access
-   - `DATABASE_URL`: (Optional) Configure database connection. If not set, SQLite will be used by default
-
-### Installation
-
-Install dependencies:
+Requirements: Node 24, pnpm, a Postgres database (the easiest is the one in the compose file).
 
 ```bash
 pnpm install
-```
-
-### Running the Development Server
-
-First, run the development server:
-
-```bash
+cp .env.example .env.local          # then set BETTER_AUTH_SECRET (openssl rand -base64 32)
+docker compose up -d db             # database only
+pnpm db:migrate
+pnpm admin:create you@example.com "a-long-password" "Your name"
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open http://localhost:3000 and the admin panel at http://localhost:3000/admin.
 
-### Authentication Features
+## Docker Compose (everything local)
 
-The application now uses real Google OAuth authentication:
+```bash
+cp .env.example .env                # set at least BETTER_AUTH_SECRET
+docker compose up --build -d
+docker compose run --rm migrate pnpm admin:create you@example.com "a-long-password" "Your name"
+```
 
-- Click "Accedi con Google" to sign in with your Google account
-- The system retrieves your first name, last name, and unique identifier
-- Your authentication session persists across page refreshes
-- Users must be authenticated to vote on Pupi
+The compose file starts Postgres, applies the migrations (`migrate` service) and then serves
+the site on http://localhost:3000. The database is not reachable during `docker build`, so the
+build runs with `SKIP_BUILD_DATA=1`: static parts are prerendered, data-driven parts are
+rendered on the first request and then cached (and invalidated from the admin panel, as on
+Vercel).
 
-### Admin Backoffice
+## Deploying to Vercel (free Hobby plan) + Neon (free)
 
-The application includes an admin backoffice system for managing pupi:
+1. Import the repository into Vercel.
+2. Under **Storage → Marketplace**, add **Neon** (Free plan) and connect it to the project.
+   Pick the **Frankfurt (eu-central-1)** region so the data stays in the EU.
+   Neon sets `DATABASE_URL` automatically (pooled connection).
+3. Under **Settings → Environment Variables**, add:
+   - `BETTER_AUTH_SECRET` → `openssl rand -base64 32`
+   - `BETTER_AUTH_URL` and `NEXT_PUBLIC_SITE_URL` → the public URL, e.g. `https://pupomap.vercel.app`
+   - `NEXT_PUBLIC_OWNER_NAME`, `NEXT_PUBLIC_OWNER_ADDRESS`, `NEXT_PUBLIC_OWNER_EMAIL`,
+     `NEXT_PUBLIC_OWNER_VAT` (optional) → data controller details for the privacy policy and
+     legal notice.
+4. Deploy. The build command (`vercel.json`) applies the migrations and then runs the build.
+   Functions run in Frankfurt (`regions: ["fra1"]`), close to the database.
+5. Create the admin from your machine using the Neon connection string:
 
-- Access the admin login at [http://localhost:3000/admin/login](http://localhost:3000/admin/login)
-- Use the password configured in the `ADMIN_PASSWORD` environment variable
-- From the admin dashboard you can:
-  - **Import data in bulk via JSON file upload** - see [Data Import Guide](./DATA_IMPORT.md)
-  - Create new pupi manually
-  - Edit existing pupi
-  - Delete pupi
-  - View all pupi in a table format
-  - **Choose pupo location by clicking on an interactive map**
-  - **Upload images directly to Vercel Blob** (optional)
-- All changes are persisted to the configured database (SQLite or PostgreSQL)
-- **Database uses auto-incrementing integer IDs**
-
-#### Image Upload Setup (Optional)
-
-To enable image uploads to Vercel Blob:
-
-1. Create a Vercel Blob store in your Vercel project
-2. Get your Blob Read-Write Token from the Vercel dashboard
-3. Configure the following environment variable in `.env.local`:
-   ```
-   BLOB_READ_WRITE_TOKEN=your-vercel-blob-read-write-token
+   ```bash
+   DATABASE_URL="postgres://...neon.tech/..." pnpm admin:create you@example.com "a-long-password" "Name"
    ```
 
-For more information, see the [Vercel Blob documentation](https://vercel.com/docs/storage/vercel-blob).
+Free-plan limits to keep in mind: Vercel accepts requests up to 4.5 MB (photos are resized in
+the browser before upload), and Neon offers 0.5 GB of storage: with ~200 KB WebP photos that is
+enough for thousands of pupi.
 
-If Vercel Blob is not configured, you can still provide image URLs manually.
+## Useful scripts
 
-**Security Note:** The current implementation uses a simple password-based authentication suitable for single-admin use cases. For production deployments:
+| Command                                         | Description                                                |
+| ----------------------------------------------- | ---------------------------------------------------------- |
+| `pnpm dev`                                      | Development server                                         |
+| `pnpm build` / `pnpm start`                     | Production build and server                                |
+| `pnpm db:generate`                              | Generates a new migration after editing `lib/db/schema.ts` |
+| `pnpm db:migrate`                               | Applies the migrations                                     |
+| `pnpm db:studio`                                | Web UI for the database                                    |
+| `pnpm admin:create <email> <password> "<name>"` | Creates an admin or resets their password                  |
 
-- Always use HTTPS to encrypt credentials in transit
-- Consider implementing proper session management with JWT tokens
-- Regularly rotate the admin password
-- Consider adding rate limiting to prevent brute-force attacks
+`pnpm dev` and `pnpm build` first copy the MapLibre web worker into `public/`
+(`scripts/copy-maplibre-worker.mjs`), because MapLibre 6 loads it from a separate file that
+the Next bundler does not emit.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## GDPR, cookies and legal pages: what is left for you
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+The site is designed so that no consent banner is needed (Italian Data Protection Authority
+cookie guidelines, 10 June 2021):
 
-## Learn More
+- **technical tools only**: the session cookie exists only for users who sign in as admin;
+  the cookie policy is linked from the footer of every page;
+- **no analytics, no social plugins, self-hosted fonts**;
+- the map downloads tiles from OpenFreeMap (no cookies), which the privacy policy discloses;
+- geolocation stays in the visitor's browser;
+- EXIF metadata (GPS location, device) is stripped from photos;
+- security headers, hashed passwords, login rate limiting (5 attempts per minute).
 
-To learn more about Next.js, take a look at the following resources:
+Before going live:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. Fill in the data controller details (`NEXT_PUBLIC_OWNER_*` variables) and update
+   `legalUpdated` in `lib/site.ts` whenever you change the legal texts.
+2. Have the privacy policy, cookie policy and terms reviewed by a professional: the texts are a
+   reasonable starting point, not legal advice.
+3. Accept the data processing agreements (DPAs) of Vercel and Neon from their dashboards.
+4. Get the authors' consent before publishing their names and photos; do not publish photos of
+   recognizable people (especially minors) without permission.
+5. If you later add non-anonymous analytics or third-party embeds (YouTube, Instagram…), you
+   will need a proper consent banner with a "Reject" button.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Voting for the favorite pupo (future)
 
-## Deploy on Vercel
+Authentication is already in place: the `user` table has a `role` column (`admin` / `user`).
+To enable voting:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+1. In `lib/auth.ts` set `disableSignUp: false` (preferably with email verification, or sign-in
+   via magic link / Google).
+2. Add a `vote (user_id, pupo_id, year)` table with a unique constraint on `(user_id, year)`.
+3. Add acceptance of the terms/contest rules at sign-up and update the privacy policy and terms.
+4. Show the vote counts in a separate component inside `<Suspense>`, so the rest of the page
+   stays static.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Project structure
+
+```
+app/
+  (site)/            public site: home with map, /pupi/[slug], legal pages
+  admin/             admin panel (login, list, new, edit) + server actions
+  api/auth/          Better Auth endpoints
+  img/[id]/          images served from the database
+components/          map, cards, header/footer, admin form
+lib/                 db (Drizzle schema), auth, cached queries, images
+drizzle/             SQL migrations
+scripts/             migrate, admin:create, MapLibre worker copy
+```
+
+Public URLs (`/pupi/...`, `/privacy`, `/cookie`, `/termini`, `/note-legali`,
+`/admin/pupi/nuovo`) stay in Italian because they are part of the user interface. "Pupo"
+(plural "pupi") is kept as a domain term.
+
+## Map data licenses
+
+Data © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL), tiles by
+[OpenFreeMap](https://openfreemap.org) / © OpenMapTiles. Attribution is shown in the bottom
+right corner of the map.

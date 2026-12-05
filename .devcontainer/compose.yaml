@@ -1,0 +1,40 @@
+# Dev environment: workspace container + Postgres.
+# The workspace shares the db's network namespace, so Postgres is reachable at
+# localhost:5432 exactly like with the root docker-compose.yml (same .env works).
+name: pupomap-dev
+
+services:
+  workspace:
+    image: mcr.microsoft.com/devcontainers/javascript-node:24-bookworm
+    command: sleep infinity
+    network_mode: service:db
+    volumes:
+      - ..:/workspaces/pupomap:cached
+      # Container-only node_modules (keeps native binaries like sharp separate from the host)
+      - node_modules:/workspaces/pupomap/node_modules
+      - pnpm-store:/home/node/.local/share/pnpm
+      # Share the host's global Claude Code config (login, settings, plugins, skills, CLAUDE.md)
+      - ${HOME}/.claude:/home/node/.claude
+    environment:
+      DATABASE_URL: postgres://pupomap:pupomap@localhost:5432/pupomap
+      NEXT_TELEMETRY_DISABLED: "1"
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: pupomap
+      POSTGRES_PASSWORD: pupomap
+      POSTGRES_DB: pupomap
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pupomap -d pupomap"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  node_modules:
+  pnpm-store:
+  pgdata:
